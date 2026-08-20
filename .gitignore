@@ -1,0 +1,8 @@
+﻿__pycache__/
+*.pyc
+*.db
+*.log
+.env
+venv/
+.venv/
+patient-voice-agent-backend/
