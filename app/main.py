@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, HTMLResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 
 from . import models, schemas
 from .database import engine, get_db, Base
@@ -35,6 +36,26 @@ logging.basicConfig(
 logger = logging.getLogger("patient_api")
 
 Base.metadata.create_all(bind=engine)
+
+
+def _ensure_transcript_column():
+    """
+    Lightweight migration: Base.metadata.create_all only creates missing
+    TABLES, not missing COLUMNS on tables that already exist. Since the
+    'transcript' column was added after the 'patients' table already existed
+    in production, we check for it and ALTER TABLE if it's missing. Safe to
+    run on every startup — it's a no-op once the column exists.
+    """
+    with engine.connect() as conn:
+        cols = conn.execute(text("PRAGMA table_info(patients)")).fetchall()
+        col_names = [c[1] for c in cols]
+        if "transcript" not in col_names:
+            conn.execute(text("ALTER TABLE patients ADD COLUMN transcript TEXT"))
+            conn.commit()
+            logger.info("MIGRATION - added 'transcript' column to patients table")
+
+
+_ensure_transcript_column()
 
 app = FastAPI(title="Patient Registration API")
 
@@ -66,6 +87,16 @@ def serialize(p: models.Patient) -> dict:
         if isinstance(v, (date, datetime)):
             out[k] = v.isoformat()
     return out
+
+
+@app.get("/")
+def root():
+    return envelope(data={
+        "service": "Patient Registration API",
+        "docs": "/docs",
+        "dashboard": "/dashboard",
+        "endpoints": ["/patients", "/patients/{id}", "/health"],
+    })
 
 
 @app.get("/health")
@@ -230,3 +261,65 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
         db.rollback()
         logger.error(f"AGENT CALL - registration FAILED: {e}")
         return respond({"success": False, "message": "Registration failed due to a server error. Please try again."})
+
+
+# ---------------------------------------------------------------------------
+# Vapi call-event webhook. Configure this as the phone number's (or
+# assistant's) "Server URL" in the Vapi dashboard. Vapi sends several event
+# types here; we only act on "end-of-call-report", which includes the full
+# transcript. We match it to a patient by phone number (the caller's number)
+# and store the transcript on that record — this links each call's
+# transcript to the patient it registered, per the assessment's bonus
+# "Call Recording/Transcript" feature.
+# ---------------------------------------------------------------------------
+@app.post("/vapi/webhook")
+async def vapi_webhook(request: Request, db: Session = Depends(get_db)):
+    raw = await request.json()
+    message = raw.get("message") or {}
+    msg_type = message.get("type")
+
+    if msg_type != "end-of-call-report":
+        # Ignore all other event types (status updates, transcript-partial, etc.)
+        return {"received": True}
+
+    # Phone number can appear in a few different places depending on Vapi's
+    # payload version — check each defensively.
+    customer = (
+        message.get("customer")
+        or (message.get("call") or {}).get("customer")
+        or {}
+    )
+    raw_number = customer.get("number", "")
+    digits = "".join(filter(str.isdigit, raw_number))[-10:]  # last 10 digits, strips +1
+
+    # Transcript can be a flat string, or reconstructed from artifact.messages.
+    transcript_text = message.get("transcript")
+    if not transcript_text:
+        artifact_messages = (message.get("artifact") or {}).get("messages") or []
+        lines = []
+        for m in artifact_messages:
+            role = m.get("role", "")
+            content = m.get("message") or m.get("content") or ""
+            if role in ("user", "assistant") and content:
+                lines.append(f"{role.capitalize()}: {content}")
+        transcript_text = "\n".join(lines) if lines else None
+
+    if not digits or not transcript_text:
+        logger.info("WEBHOOK - end-of-call-report missing phone or transcript, skipping")
+        return {"received": True}
+
+    patient = (
+        db.query(models.Patient)
+        .filter(models.Patient.phone_number == digits, models.Patient.deleted_at.is_(None))
+        .order_by(models.Patient.created_at.desc())
+        .first()
+    )
+
+    if patient:
+        patient.transcript = transcript_text
+        db.commit()
+        logger.info(f"WEBHOOK - transcript saved for patient {patient.patient_id}")
+    else:
+        logger.info(f"WEBHOOK - no matching patient found for phone ending {digits[-4:]}")
+
+    return {"received": True}
