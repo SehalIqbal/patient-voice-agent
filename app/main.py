@@ -167,15 +167,19 @@ def agent_register(payload: schemas.PatientCreate, db: Session = Depends(get_db)
         models.Patient.deleted_at.is_(None),
     ).first()
 
+    # NOTE: this endpoint intentionally returns a FLAT JSON body (not the
+    # {data, error} envelope used by the /patients REST endpoints). Vapi's
+    # response-variable extraction reads top-level keys, so nesting fields
+    # under "data" makes them invisible to the agent even on success.
     if existing:
         logger.info(f"AGENT CALL - existing patient found for {digits}: {existing.patient_id}")
-        return envelope(data={
+        return {
             "existing_patient": True,
             "patient_id": existing.patient_id,
             "first_name": existing.first_name,
             "last_name": existing.last_name,
             "message": f"Existing record found for {existing.first_name} {existing.last_name}.",
-        })
+        }
 
     try:
         p = models.Patient(**payload.model_dump())
@@ -183,14 +187,14 @@ def agent_register(payload: schemas.PatientCreate, db: Session = Depends(get_db)
         db.commit()
         db.refresh(p)
         logger.info(f"AGENT CALL - registered new patient {p.patient_id}: {payload.first_name} {payload.last_name}")
-        return envelope(data={
+        return {
             "existing_patient": False,
             "patient_id": p.patient_id,
             "first_name": p.first_name,
             "last_name": p.last_name,
             "message": "Patient registered successfully.",
-        })
+        }
     except Exception as e:
         db.rollback()
         logger.error(f"AGENT CALL - registration FAILED: {e}")
-        raise HTTPException(status_code=500, detail=envelope(error="Registration failed, please try again"))
+        raise HTTPException(status_code=500, detail={"error": "Registration failed, please try again"})
