@@ -19,12 +19,13 @@ from typing import Optional
 from fastapi import FastAPI, Depends, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, HTMLResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from . import models, schemas
 from .database import engine, get_db, Base
+from .dashboard import DASHBOARD_HTML
 
 logging.basicConfig(
     level=logging.INFO,
@@ -70,6 +71,11 @@ def serialize(p: models.Patient) -> dict:
 @app.get("/health")
 def health():
     return envelope(data={"status": "ok"})
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard():
+    return HTMLResponse(content=DASHBOARD_HTML)
 
 
 @app.get("/patients")
@@ -224,4 +230,3 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
         db.rollback()
         logger.error(f"AGENT CALL - registration FAILED: {e}")
         return respond({"success": False, "message": "Registration failed due to a server error. Please try again."})
-# trigger redeploy

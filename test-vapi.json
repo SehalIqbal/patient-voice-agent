@@ -1,0 +1,17 @@
+﻿{
+  "message": {
+    "toolCalls": [
+      {
+        "id": "test123",
+        "function": {
+          "name": "register_patient",
+          "arguments": {
+            "first_name": "Deploy", "last_name": "Test", "date_of_birth": "1995-06-01",
+            "sex": "Other", "phone_number": "5550001111", "address_line_1": "1 Test Ave",
+            "city": "Austin", "state": "TX", "zip_code": "78701"
+          }
+        }
+      }
+    ]
+  }
+}
