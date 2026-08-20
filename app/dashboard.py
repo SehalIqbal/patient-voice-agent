@@ -4,17 +4,26 @@ DASHBOARD_HTML = """
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Patient Registration Dashboard</title>
+<title>Sunrise Family Clinic — Patient Registration Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/@vapi-ai/web@latest/dist/index.js"></script>
 <style>
   :root {
-    --bg: #0b0d12;
-    --card: #12151c;
-    --border: #232733;
-    --text: #e6e9ef;
-    --muted: #8b93a3;
-    --accent: #4f8cff;
-    --accent-soft: rgba(79,140,255,0.12);
-    --green: #35d07f;
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --border: #e3e7ed;
+    --text: #1a2332;
+    --muted: #6b7688;
+    --accent: #2563eb;
+    --accent-dark: #1d4ed8;
+    --accent-soft: #eaf1ff;
+    --green: #16a34a;
+    --green-soft: #ecfdf3;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --header-grad-1: #0f2744;
+    --header-grad-2: #2563eb;
+    --shadow: 0 1px 3px rgba(16,24,40,0.06), 0 1px 2px rgba(16,24,40,0.04);
+    --shadow-lg: 0 4px 16px rgba(16,24,40,0.08), 0 2px 6px rgba(16,24,40,0.05);
   }
   * { box-sizing: border-box; }
   body {
@@ -22,71 +31,235 @@ DASHBOARD_HTML = """
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     background: var(--bg);
     color: var(--text);
-    padding: 2rem 1.5rem;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
   }
-  .wrap { max-width: 1100px; margin: 0 auto; }
-  h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
-  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 1.5rem; }
+
+  .challenge-banner {
+    background: #0a1a2e; color: #9db4d1; font-size: 0.78rem; text-align: center;
+    padding: 0.5rem 1rem; letter-spacing: 0.02em;
+  }
+  .challenge-banner strong { color: #cfe0f5; }
+
+  header.top {
+    background: linear-gradient(120deg, var(--header-grad-1), var(--header-grad-2));
+    color: white;
+    padding: 2rem 2rem 2.25rem;
+  }
+  .brand-row { display: flex; align-items: center; gap: 0.85rem; max-width: 1200px; margin: 0 auto; }
+  .brand-icon {
+    width: 46px; height: 46px; border-radius: 12px; background: rgba(255,255,255,0.15);
+    display: flex; align-items: center; justify-content: center; font-size: 1.4rem; flex-shrink: 0;
+  }
+  .brand-text h1 { font-size: 1.55rem; margin: 0; font-weight: 800; letter-spacing: -0.01em; }
+  .brand-text .tagline { font-size: 0.88rem; opacity: 0.85; margin-top: 0.2rem; }
+
+  main { flex: 1; padding: 2rem; }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+
+  /* Call CTA section */
+  .call-section {
+    display: grid; grid-template-columns: 1.1fr 1fr; gap: 1.25rem; margin-bottom: 2rem;
+  }
+  @media (max-width: 860px) { .call-section { grid-template-columns: 1fr; } }
+
+  .call-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 1.75rem; box-shadow: var(--shadow-lg);
+  }
+  .call-card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; font-weight: 700; }
+  .call-card p { margin: 0 0 1.1rem; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+
+  .phone-cta {
+    display: flex; align-items: center; gap: 0.9rem; background: var(--accent-soft);
+    border: 1px solid #cfe0ff; border-radius: 12px; padding: 1rem 1.25rem;
+  }
+  .phone-cta .icon { font-size: 1.6rem; }
+  .phone-cta .num { font-size: 1.3rem; font-weight: 800; color: var(--accent-dark); letter-spacing: 0.01em; }
+  .phone-cta .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+  .phone-cta a.call-link { text-decoration: none; }
+
+  .widget-status {
+    display: flex; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: var(--muted);
+    margin-top: 0.9rem;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .dot.active { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .dot.connecting { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-soft); }
+
+  #call-btn {
+    width: 100%; padding: 0.85rem 1rem; border-radius: 10px; border: none;
+    font-size: 0.95rem; font-weight: 700; cursor: pointer; margin-top: 1.1rem;
+    background: var(--accent); color: white; transition: background 0.15s;
+    display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+  }
+  #call-btn:hover { background: var(--accent-dark); }
+  #call-btn.active { background: #dc2626; }
+  #call-btn.active:hover { background: #b91c1c; }
+  #call-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  .fallback-note { font-size: 0.78rem; color: var(--muted); margin-top: 0.8rem; text-align: center; }
+
+  /* Dashboard section */
+  .page-title { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 1.25rem; flex-wrap: wrap; gap: 0.5rem; }
+  .page-title h2 { font-size: 1.15rem; margin: 0; font-weight: 700; }
+  .page-title .sub { color: var(--muted); font-size: 0.85rem; }
+
+  .stats-row { display: flex; gap: 1rem; margin-bottom: 1.25rem; flex-wrap: wrap; }
+  .stat-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 1.1rem 1.5rem; box-shadow: var(--shadow); min-width: 160px;
+    border-left: 3px solid var(--accent);
+  }
+  .stat-card .num { font-size: 1.75rem; font-weight: 800; color: var(--accent-dark); line-height: 1; }
+  .stat-card .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 0.4rem; font-weight: 600; }
+
   .toolbar {
-    display: flex; gap: 0.75rem; margin-bottom: 1.25rem; flex-wrap: wrap;
-    align-items: center;
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 1rem 1.25rem; margin-bottom: 1.25rem; box-shadow: var(--shadow);
+    display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;
   }
   input[type="text"] {
-    background: var(--card); border: 1px solid var(--border); color: var(--text);
-    padding: 0.55rem 0.8rem; border-radius: 8px; font-size: 0.9rem; min-width: 200px;
+    background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    padding: 0.6rem 0.9rem; border-radius: 8px; font-size: 0.9rem; min-width: 220px;
+    outline: none; transition: border-color 0.15s;
   }
-  button {
-    background: var(--accent); color: white; border: none; padding: 0.55rem 1rem;
-    border-radius: 8px; font-size: 0.9rem; cursor: pointer; font-weight: 600;
+  input[type="text"]:focus { border-color: var(--accent); }
+  button.tb {
+    background: var(--accent); color: white; border: none; padding: 0.6rem 1.1rem;
+    border-radius: 8px; font-size: 0.88rem; cursor: pointer; font-weight: 600;
+    transition: background 0.15s;
   }
-  button:hover { opacity: 0.9; }
-  button.secondary { background: var(--card); border: 1px solid var(--border); color: var(--text); }
-  .stat {
-    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
-    padding: 0.9rem 1.2rem; display: inline-block; margin-right: 0.75rem;
+  button.tb:hover { background: var(--accent-dark); }
+  button.secondary { background: var(--bg); border: 1px solid var(--border); color: var(--text); }
+  button.secondary:hover { background: #eceff3; }
+
+  .table-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: var(--shadow); overflow: hidden;
   }
-  .stat .num { font-size: 1.4rem; font-weight: 700; }
-  .stat .label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  table { width: 100%; border-collapse: collapse; margin-top: 1rem; }
+  table { width: 100%; border-collapse: collapse; }
   th {
-    text-align: left; font-size: 0.75rem; color: var(--muted); text-transform: uppercase;
-    letter-spacing: 0.04em; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border);
+    text-align: left; font-size: 0.72rem; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.05em; padding: 0.85rem 1.1rem; background: #fafbfc;
+    border-bottom: 1px solid var(--border); font-weight: 700;
   }
-  td {
-    padding: 0.7rem 0.8rem; border-bottom: 1px solid var(--border); font-size: 0.88rem;
-  }
-  tr:hover td { background: rgba(255,255,255,0.02); }
+  td { padding: 0.9rem 1.1rem; border-bottom: 1px solid var(--border); font-size: 0.88rem; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #fafbfc; }
+  .name-cell { font-weight: 600; }
   .badge {
-    display: inline-block; font-size: 0.72rem; padding: 0.15rem 0.5rem; border-radius: 999px;
-    background: var(--accent-soft); color: var(--accent); font-weight: 600;
+    display: inline-block; font-size: 0.72rem; padding: 0.2rem 0.6rem; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-dark); font-weight: 600;
   }
-  .empty { text-align: center; padding: 3rem; color: var(--muted); }
-  .loading { text-align: center; padding: 3rem; color: var(--muted); }
-  .id-cell { font-family: monospace; font-size: 0.78rem; color: var(--muted); }
-  .refresh-note { font-size: 0.78rem; color: var(--muted); margin-top: 1rem; }
+  .id-cell { font-family: "SF Mono", Consolas, monospace; font-size: 0.76rem; color: var(--muted); }
+  .empty, .loading { text-align: center; padding: 3.5rem 1rem; color: var(--muted); font-size: 0.95rem; }
+  .refresh-note { font-size: 0.78rem; color: var(--muted); margin-top: 1rem; text-align: center; }
+
+  footer.bottom {
+    background: var(--header-grad-1); color: rgba(255,255,255,0.85);
+    padding: 1.5rem 2rem; margin-top: auto; font-size: 0.85rem;
+  }
+  .footer-wrap {
+    max-width: 1200px; margin: 0 auto; display: flex; justify-content: space-between;
+    align-items: center; flex-wrap: wrap; gap: 0.5rem;
+  }
+  .footer-wrap a { color: white; text-decoration: none; opacity: 0.9; }
+  .footer-wrap a:hover { text-decoration: underline; }
+  .footer-links { display: flex; gap: 1.25rem; flex-wrap: wrap; }
+
+  @media (max-width: 640px) {
+    header.top, main, footer.bottom { padding-left: 1rem; padding-right: 1rem; }
+    table { display: block; overflow-x: auto; white-space: nowrap; }
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>Patient Registration Dashboard</h1>
-  <div class="sub">Live view of patients registered via the voice agent and REST API</div>
 
-  <div style="margin-bottom: 1.25rem;">
-    <div class="stat"><div class="num" id="stat-total">-</div><div class="label">Total Patients</div></div>
-  </div>
-
-  <div class="toolbar">
-    <input type="text" id="filter-last-name" placeholder="Filter by last name...">
-    <button onclick="loadPatients()">Search</button>
-    <button class="secondary" onclick="clearFilter()">Clear</button>
-    <button class="secondary" onclick="loadPatients()" style="margin-left:auto;">Refresh</button>
-  </div>
-
-  <div id="content"><div class="loading">Loading patients...</div></div>
-  <div class="refresh-note">Data reflects the live SQLite database via GET /patients</div>
+<div class="challenge-banner">
+  Built for the <strong>CareCloud Voice AI Agent &mdash; Patient Registration</strong> take-home technical assessment
 </div>
 
+<header class="top">
+  <div class="brand-row">
+    <div class="brand-icon">&#9877;</div>
+    <div class="brand-text">
+      <h1>Sunrise Family Clinic</h1>
+      <div class="tagline">Voice AI Patient Registration System</div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <div class="call-section">
+      <div class="call-card">
+        <h3>&#128222; Call to Register</h3>
+        <p>Dial the number below from any phone to speak with our registration agent. The agent will collect your information conversationally and confirm everything before saving.</p>
+        <div class="phone-cta">
+          <div class="icon">&#128241;</div>
+          <div>
+            <div class="label">Registration Line</div>
+            <a class="call-link" href="tel:+19132259757"><div class="num">+1 (913) 225-9757</div></a>
+          </div>
+        </div>
+      </div>
+
+      <div class="call-card">
+        <h3>&#127908; Talk to the Agent Right Here</h3>
+        <p>Prefer not to dial? Click below to start a voice conversation with the same registration agent directly in your browser &mdash; no phone required.</p>
+        <button id="call-btn" onclick="toggleCall()">&#127909; Start Voice Call</button>
+        <div class="widget-status">
+          <div class="dot" id="status-dot"></div>
+          <span id="status-text">Not connected</span>
+        </div>
+        <div class="fallback-note">Uses your microphone. Works as a fallback if the phone line is unreachable from your network.</div>
+      </div>
+    </div>
+
+    <div class="page-title">
+      <div>
+        <h2>Patient Dashboard</h2>
+        <div class="sub">Live view of patients registered via the voice agent and REST API</div>
+      </div>
+    </div>
+
+    <div class="stats-row">
+      <div class="stat-card">
+        <div class="num" id="stat-total">-</div>
+        <div class="label">Total Patients</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="text" id="filter-last-name" placeholder="Filter by last name...">
+      <button class="tb" onclick="loadPatients()">Search</button>
+      <button class="tb secondary" onclick="clearFilter()">Clear</button>
+      <button class="tb secondary" onclick="loadPatients()" style="margin-left:auto;">&#8635; Refresh</button>
+    </div>
+
+    <div class="table-card">
+      <div id="content"><div class="loading">Loading patients...</div></div>
+    </div>
+
+    <div class="refresh-note">Data reflects the live database via GET /patients</div>
+  </div>
+</main>
+
+<footer class="bottom">
+  <div class="footer-wrap">
+    <div>&copy; 2026 Sunrise Family Clinic &mdash; Built by Sehal Iqbal</div>
+    <div class="footer-links">
+      <a href="mailto:sehaliqbal27@gmail.com">sehaliqbal27@gmail.com</a>
+      <a href="tel:+923392273743">0339-2273743</a>
+    </div>
+  </div>
+</footer>
+
 <script>
+// ---- Patient table ----
 async function loadPatients() {
   const content = document.getElementById('content');
   content.innerHTML = '<div class="loading">Loading patients...</div>';
@@ -107,12 +280,12 @@ async function loadPatients() {
 
     let rows = patients.map(p => `
       <tr>
-        <td>${escapeHtml(p.first_name)} ${escapeHtml(p.last_name)}</td>
+        <td class="name-cell">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name)}</td>
         <td>${escapeHtml(p.date_of_birth || '')}</td>
         <td>${escapeHtml(p.sex || '')}</td>
         <td>${formatPhone(p.phone_number)}</td>
         <td>${escapeHtml(p.city || '')}, ${escapeHtml(p.state || '')} ${escapeHtml(p.zip_code || '')}</td>
-        <td>${p.email ? escapeHtml(p.email) : '<span style="color:var(--muted)">-</span>'}</td>
+        <td>${p.email ? escapeHtml(p.email) : '<span style="color:var(--muted)">&mdash;</span>'}</td>
         <td><span class="badge">${escapeHtml(p.preferred_language || 'English')}</span></td>
         <td class="id-cell">${p.patient_id.slice(0, 8)}...</td>
       </tr>
@@ -156,6 +329,75 @@ document.getElementById('filter-last-name').addEventListener('keypress', (e) => 
 });
 
 loadPatients();
+
+// ---- Vapi web call widget ----
+const VAPI_PUBLIC_KEY = "82f7b95f-2da7-4470-90b3-1991f11c3004";
+const VAPI_ASSISTANT_ID = "cb1efc91-df15-4881-915c-32fea3dc1a2c";
+
+let vapiClient = null;
+let callActive = false;
+
+function setStatus(state, text) {
+  const dot = document.getElementById('status-dot');
+  const label = document.getElementById('status-text');
+  dot.className = 'dot' + (state ? ' ' + state : '');
+  label.textContent = text;
+}
+
+function toggleCall() {
+  if (!callActive) {
+    startCall();
+  } else {
+    endCall();
+  }
+}
+
+function startCall() {
+  const btn = document.getElementById('call-btn');
+  btn.disabled = true;
+  setStatus('connecting', 'Connecting...');
+
+  try {
+    if (!vapiClient) {
+      vapiClient = new window.Vapi(VAPI_PUBLIC_KEY);
+
+      vapiClient.on('call-start', () => {
+        callActive = true;
+        btn.disabled = false;
+        btn.textContent = '\\u23F9\\uFE0F End Call';
+        btn.classList.add('active');
+        setStatus('active', 'Connected — speak now');
+      });
+
+      vapiClient.on('call-end', () => {
+        callActive = false;
+        btn.disabled = false;
+        btn.textContent = '\\uD83C\\uDF99\\uFE0F Start Voice Call';
+        btn.classList.remove('active');
+        setStatus('', 'Not connected');
+      });
+
+      vapiClient.on('error', (e) => {
+        console.error('Vapi error:', e);
+        callActive = false;
+        btn.disabled = false;
+        btn.textContent = '\\uD83C\\uDF99\\uFE0F Start Voice Call';
+        btn.classList.remove('active');
+        setStatus('', 'Connection failed — try again');
+      });
+    }
+
+    vapiClient.start(VAPI_ASSISTANT_ID);
+  } catch (err) {
+    console.error(err);
+    btn.disabled = false;
+    setStatus('', 'Could not start call');
+  }
+}
+
+function endCall() {
+  if (vapiClient) vapiClient.stop();
+}
 </script>
 </body>
 </html>
