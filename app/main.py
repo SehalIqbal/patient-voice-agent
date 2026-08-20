@@ -16,7 +16,7 @@ import logging
 from datetime import date, datetime, timezone
 from typing import Optional
 
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -155,31 +155,57 @@ def delete_patient(patient_id: str, db: Session = Depends(get_db)):
 
 
 # ---------------------------------------------------------------------------
-# Voice-agent-facing endpoint. Vapi/Retell call this as a "tool" during the
-# call. It looks up by phone first (duplicate-detection bonus) so the agent
-# can offer to update instead of create.
+# Voice-agent-facing endpoint. Vapi calls this as a "tool" during the call.
+#
+# IMPORTANT: Vapi does NOT send the tool's arguments as a flat JSON body.
+# It wraps them in its own webhook envelope:
+#   { "message": { "toolCalls": [ { "id": "...", "function": {
+#       "name": "register_patient", "arguments": { ...patient fields... }
+#   } } ] } }
+# And it expects the response back in the shape:
+#   { "results": [ { "toolCallId": "...", "result": "<string>" } ] }
+# This endpoint unwraps the request and wraps the response accordingly.
 # ---------------------------------------------------------------------------
 @app.post("/agent/register")
-def agent_register(payload: schemas.PatientCreate, db: Session = Depends(get_db)):
+async def agent_register(request: Request, db: Session = Depends(get_db)):
+    raw = await request.json()
+
+    tool_calls = (raw.get("message") or {}).get("toolCalls") or []
+    if not tool_calls:
+        # Fallback: allow direct flat-body calls too (e.g. manual curl testing)
+        tool_call_id = None
+        arguments = raw
+    else:
+        tool_call = tool_calls[0]
+        tool_call_id = tool_call.get("id")
+        arguments = tool_call.get("function", {}).get("arguments", {})
+
+    def respond(result_obj):
+        if tool_call_id:
+            return {"results": [{"toolCallId": tool_call_id, "result": result_obj}]}
+        return result_obj
+
+    try:
+        payload = schemas.PatientCreate(**arguments)
+    except Exception as e:
+        logger.error(f"AGENT CALL - invalid arguments: {e}")
+        return respond({"success": False, "message": "Some of the information provided was invalid. Please ask the caller to repeat the affected field."})
+
     digits = payload.phone_number
     existing = db.query(models.Patient).filter(
         models.Patient.phone_number == digits,
         models.Patient.deleted_at.is_(None),
     ).first()
 
-    # NOTE: this endpoint intentionally returns a FLAT JSON body (not the
-    # {data, error} envelope used by the /patients REST endpoints). Vapi's
-    # response-variable extraction reads top-level keys, so nesting fields
-    # under "data" makes them invisible to the agent even on success.
     if existing:
         logger.info(f"AGENT CALL - existing patient found for {digits}: {existing.patient_id}")
-        return {
+        return respond({
             "existing_patient": True,
             "patient_id": existing.patient_id,
             "first_name": existing.first_name,
             "last_name": existing.last_name,
             "message": f"Existing record found for {existing.first_name} {existing.last_name}.",
-        }
+        })
 
     try:
         p = models.Patient(**payload.model_dump())
@@ -187,14 +213,14 @@ def agent_register(payload: schemas.PatientCreate, db: Session = Depends(get_db)
         db.commit()
         db.refresh(p)
         logger.info(f"AGENT CALL - registered new patient {p.patient_id}: {payload.first_name} {payload.last_name}")
-        return {
+        return respond({
             "existing_patient": False,
             "patient_id": p.patient_id,
             "first_name": p.first_name,
             "last_name": p.last_name,
             "message": "Patient registered successfully.",
-        }
+        })
     except Exception as e:
         db.rollback()
         logger.error(f"AGENT CALL - registration FAILED: {e}")
-        raise HTTPException(status_code=500, detail={"error": "Registration failed, please try again"})
+        return respond({"success": False, "message": "Registration failed due to a server error. Please try again."})
