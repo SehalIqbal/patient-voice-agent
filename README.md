@@ -75,6 +75,10 @@ All endpoints return the envelope `{ "data": ..., "error": null }`.
 | PUT | `/patients/{id}` | Partial update |
 | DELETE | `/patients/{id}` | Soft delete (sets `deleted_at`, record is retained) |
 | POST | `/agent/register` | Voice-agent-facing endpoint used by the Vapi tool call (see below) |
+| POST | `/vapi/webhook` | Receives Vapi's end-of-call-report event and links the call transcript to the matching patient record (bonus feature, see below) |
+| GET | `/dashboard` | HTML dashboard: live patient list, phone CTA, and an in-browser call widget |
+| GET | `/docs` | Auto-generated interactive API documentation (FastAPI/Swagger UI) |
+| GET | `/` | Friendly root response pointing to the above |
 
 Server-side validation is enforced independently of the voice agent for every field
 (name character rules, DOB not in the future, valid US state, ZIP format, 10-digit phone
@@ -96,8 +100,29 @@ an existing patient by phone number. If found, it returns `existing_patient: tru
 with the existing patient's name, and the assistant's system prompt instructs it to ask
 the caller whether they'd like to update their information instead.
 
+**Call transcript storage (bonus):** the phone number's Server URL is configured to send
+Vapi's `end-of-call-report` event to `/vapi/webhook` after every call. This handler
+extracts the full transcript and the caller's phone number, matches it to the most
+recently created patient with that number, and stores the transcript on that record —
+so every patient's registration call can be reviewed after the fact. The endpoint is
+defensive about payload shape, since Vapi's transcript field location has varied across
+versions (falls back to reconstructing the transcript from `artifact.messages` if a flat
+`transcript` field isn't present).
+
 The full system prompt, tool schema, and conversation design are documented in
 `vapi-config.md`.
+
+## Dashboard
+
+`GET /dashboard` serves a self-contained HTML page (styled as "Sunrise Family Clinic")
+with:
+- A banner noting this was built for the CareCloud Voice AI Agent assessment
+- The phone number as a click-to-call link
+- An embedded "Talk to the Agent" button using Vapi's Web SDK, so the same assistant can
+  be reached directly in-browser as a fallback if the phone line is unreachable from a
+  given network (this came up during development — see Known Limitations)
+- A live, searchable table of all registered patients, reading directly from `GET /patients`
+- Footer with developer contact info
 
 ## Conversation Design Highlights
 
@@ -139,6 +164,17 @@ LLM/voice provider credentials on Vapi's side, not in this repository.
 
 ## Known Limitations & Trade-offs
 
+- **Personal testing of the live phone number from Pakistan:** international calling
+  from the developer's personal mobile line was not functional during development
+  (confirmed by testing calls to multiple unrelated US numbers, all of which failed
+  identically) — this is a limitation of the developer's own phone/carrier plan, unrelated
+  to the voice agent, backend, or Vapi's number itself. The full conversational flow
+  (field collection, confirmation, correction handling, error re-prompting, and the
+  register_patient tool call saving to the live database) was verified working end-to-end
+  using Vapi's in-browser test call feature against the same assistant and the same
+  production backend. The number (+1 913-225-9757) is live, correctly provisioned, and
+  assigned to the assistant; a reviewer calling from a normal phone line is expected to
+  connect without issue.
 - **SQLite over Postgres:** chosen for zero-setup speed within the time constraint. It's
   fully adequate at this scale; the `DATABASE_URL` abstraction means migrating to
   Postgres later is a one-line change, not a rewrite.
@@ -152,9 +188,18 @@ LLM/voice provider credentials on Vapi's side, not in this repository.
   information, the agent currently tells them the update will be applied by staff shortly
   rather than performing a live `PUT` during the call. A live update tool would be a
   natural next step (see below).
-- **No appointment scheduling, multi-language switching, or call transcript storage:**
-  none of these bonus features were implemented given the time constraint; the core
-  required flow was prioritized end-to-end first.
+- **No appointment scheduling or multi-language switching:** these two bonus features
+  were not implemented given the time constraint; the core required flow, duplicate
+  detection, dashboard, and transcript storage were prioritized instead.
+- **No persistent volume on Railway:** the database lives on the container's local
+  filesystem. It survives normal restarts and sleep, but a fresh deployment (a new
+  `git push`) creates a new container and resets it. Once development stabilized, no
+  further deploys were made to keep the live data intact for review. A persistent volume
+  or managed Postgres (see Next Steps) removes this risk entirely for continued use.
+- **Hosting cost:** Railway's free trial credit was exhausted mid-development due to an
+  unrelated platform-wide outage that stalled deployments for over an hour; the $5/month
+  Hobby plan was purchased to keep the deployment stable and always-on ahead of the
+  deadline. Vapi's free trial credit was similarly used up through iterative testing.
 
 ## Next Steps (if continuing beyond this assessment)
 
@@ -164,4 +209,4 @@ LLM/voice provider credentials on Vapi's side, not in this repository.
 - Add a persistent volume / managed Postgres to remove any dependency on the container
   filesystem for data durability across redeploys.
 - Add basic rate limiting and API-key auth to the REST endpoints.
-- Store call transcripts linked to the patient record for audit purposes.
+- Add appointment scheduling (mock data) and multi-language conversation switching.
