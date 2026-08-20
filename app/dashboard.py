@@ -5,7 +5,6 @@ DASHBOARD_HTML = """
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sunrise Family Clinic — Patient Registration Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/@vapi-ai/web@latest/dist/index.js"></script>
 <style>
   :root {
     --bg: #f4f6f9;
@@ -210,7 +209,7 @@ DASHBOARD_HTML = """
       <div class="call-card">
         <h3>&#127908; Talk to the Agent Right Here</h3>
         <p>Prefer not to dial? Click below to start a voice conversation with the same registration agent directly in your browser &mdash; no phone required.</p>
-        <button id="call-btn" onclick="toggleCall()">&#127909; Start Voice Call</button>
+        <button id="call-btn" onclick="toggleCall()">Start Voice Call</button>
         <div class="widget-status">
           <div class="dot" id="status-dot"></div>
           <span id="status-text">Not connected</span>
@@ -334,14 +333,33 @@ loadPatients();
 const VAPI_PUBLIC_KEY = "82f7b95f-2da7-4470-90b3-1991f11c3004";
 const VAPI_ASSISTANT_ID = "cb1efc91-df15-4881-915c-32fea3dc1a2c";
 
-let vapiClient = null;
+let vapiInstance = null;
 let callActive = false;
+let vapiScriptLoaded = false;
 
 function setStatus(state, text) {
   const dot = document.getElementById('status-dot');
   const label = document.getElementById('status-text');
   dot.className = 'dot' + (state ? ' ' + state : '');
   label.textContent = text;
+}
+
+function loadVapiScript(callback) {
+  if (vapiScriptLoaded) { callback(); return; }
+  var g = document.createElement('script');
+  var s = document.getElementsByTagName('script')[0];
+  g.src = 'https://cdn.jsdelivr.net/gh/VapiAI/html-script-tag@latest/dist/assets/index.js';
+  g.defer = true;
+  g.async = true;
+  s.parentNode.insertBefore(g, s);
+  g.onload = function () {
+    vapiScriptLoaded = true;
+    callback();
+  };
+  g.onerror = function () {
+    setStatus('', 'Could not load call widget');
+    document.getElementById('call-btn').disabled = false;
+  };
 }
 
 function toggleCall() {
@@ -357,46 +375,52 @@ function startCall() {
   btn.disabled = true;
   setStatus('connecting', 'Connecting...');
 
-  try {
-    if (!vapiClient) {
-      vapiClient = new window.Vapi(VAPI_PUBLIC_KEY);
+  loadVapiScript(function () {
+    try {
+      if (!vapiInstance) {
+        vapiInstance = window.vapiSDK.run({
+          apiKey: VAPI_PUBLIC_KEY,
+          assistant: VAPI_ASSISTANT_ID,
+          config: { position: 'bottom-right', hidden: true } // we drive our own button/UI
+        });
 
-      vapiClient.on('call-start', () => {
-        callActive = true;
-        btn.disabled = false;
-        btn.textContent = '\\u23F9\\uFE0F End Call';
-        btn.classList.add('active');
-        setStatus('active', 'Connected — speak now');
-      });
+        vapiInstance.on('call-start', () => {
+          callActive = true;
+          btn.disabled = false;
+          btn.textContent = 'End Call';
+          btn.classList.add('active');
+          setStatus('active', 'Connected — speak now');
+        });
 
-      vapiClient.on('call-end', () => {
-        callActive = false;
-        btn.disabled = false;
-        btn.textContent = '\\uD83C\\uDF99\\uFE0F Start Voice Call';
-        btn.classList.remove('active');
-        setStatus('', 'Not connected');
-      });
+        vapiInstance.on('call-end', () => {
+          callActive = false;
+          btn.disabled = false;
+          btn.textContent = 'Start Voice Call';
+          btn.classList.remove('active');
+          setStatus('', 'Not connected');
+        });
 
-      vapiClient.on('error', (e) => {
-        console.error('Vapi error:', e);
-        callActive = false;
-        btn.disabled = false;
-        btn.textContent = '\\uD83C\\uDF99\\uFE0F Start Voice Call';
-        btn.classList.remove('active');
-        setStatus('', 'Connection failed — try again');
-      });
+        vapiInstance.on('error', (e) => {
+          console.error('Vapi error:', e);
+          callActive = false;
+          btn.disabled = false;
+          btn.textContent = 'Start Voice Call';
+          btn.classList.remove('active');
+          setStatus('', 'Connection failed — try again');
+        });
+      } else {
+        vapiInstance.start(VAPI_ASSISTANT_ID);
+      }
+    } catch (err) {
+      console.error(err);
+      btn.disabled = false;
+      setStatus('', 'Could not start call');
     }
-
-    vapiClient.start(VAPI_ASSISTANT_ID);
-  } catch (err) {
-    console.error(err);
-    btn.disabled = false;
-    setStatus('', 'Could not start call');
-  }
+  });
 }
 
 function endCall() {
-  if (vapiClient) vapiClient.stop();
+  if (vapiInstance) vapiInstance.stop();
 }
 </script>
 </body>
