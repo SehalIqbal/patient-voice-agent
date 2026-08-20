@@ -39,6 +39,7 @@ class Patient(Base):
     preferred_language = Column(String, default="English", nullable=True)
     emergency_contact_name = Column(String, nullable=True)
     emergency_contact_phone = Column(String(10), nullable=True)
+    transcript = Column(String, nullable=True)  # full call transcript, linked post-call by phone
 
     # Auto
     created_at = Column(DateTime, default=utcnow, nullable=False)

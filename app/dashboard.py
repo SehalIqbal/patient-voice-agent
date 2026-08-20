@@ -156,6 +156,51 @@ DASHBOARD_HTML = """
   .empty, .loading { text-align: center; padding: 3.5rem 1rem; color: var(--muted); font-size: 0.95rem; }
   .refresh-note { font-size: 0.78rem; color: var(--muted); margin-top: 1rem; text-align: center; }
 
+  .patient-row:hover td { background: var(--accent-soft) !important; }
+
+  .modal-overlay {
+    display: none; position: fixed; inset: 0; background: rgba(15,20,30,0.55);
+    z-index: 1000; align-items: center; justify-content: center; padding: 1.5rem;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal-box {
+    background: var(--card); border-radius: 14px; max-width: 640px; width: 100%;
+    max-height: 85vh; overflow-y: auto; box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+  }
+  .modal-header {
+    display: flex; justify-content: space-between; align-items: flex-start;
+    padding: 1.5rem 1.5rem 1rem; border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; background: var(--card); border-radius: 14px 14px 0 0;
+  }
+  .modal-header h3 { margin: 0; font-size: 1.15rem; font-weight: 800; }
+  .modal-subtitle { font-size: 0.78rem; color: var(--muted); font-family: monospace; margin-top: 0.25rem; }
+  .modal-close {
+    background: var(--bg); border: none; width: 32px; height: 32px; border-radius: 8px;
+    font-size: 1.3rem; line-height: 1; cursor: pointer; color: var(--muted); flex-shrink: 0;
+  }
+  .modal-close:hover { background: #eceff3; color: var(--text); }
+  .modal-body { padding: 1.5rem; }
+
+  .detail-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.9rem 1.5rem; margin-bottom: 1.25rem;
+  }
+  .detail-label {
+    display: block; font-size: 0.68rem; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.05em; font-weight: 700; margin-bottom: 0.2rem;
+  }
+  .detail-value { display: block; font-size: 0.88rem; color: var(--text); }
+  .transcript-block { border-top: 1px solid var(--border); padding-top: 1rem; }
+  .transcript-text {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 0.9rem 1rem; font-family: "SF Mono", Consolas, monospace; font-size: 0.8rem;
+    line-height: 1.6; white-space: pre-wrap; margin-top: 0.5rem; max-height: 260px;
+    overflow-y: auto; color: var(--text);
+  }
+  .no-transcript {
+    font-size: 0.82rem; color: var(--muted); font-style: italic; margin-top: 0.5rem;
+  }
+
   footer.bottom {
     background: var(--header-grad-1); color: rgba(255,255,255,0.85);
     padding: 1.5rem 2rem; margin-top: auto; font-size: 0.85rem;
@@ -243,9 +288,28 @@ DASHBOARD_HTML = """
       <div id="content"><div class="loading">Loading patients...</div></div>
     </div>
 
-    <div class="refresh-note">Data reflects the live database via GET /patients</div>
+    <div class="refresh-note">Data reflects the live database via GET /patients &mdash; click any row for full details and call transcript</div>
   </div>
 </main>
+
+<div class="modal-overlay" id="patient-modal" onclick="if(event.target===this) closeModal()">
+  <div class="modal-box">
+    <div class="modal-header">
+      <div>
+        <h3 id="modal-name"></h3>
+        <div class="modal-subtitle" id="modal-subtitle"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="detail-grid" id="modal-grid"></div>
+      <div class="transcript-block">
+        <span class="detail-label">Call Transcript</span>
+        <div id="modal-transcript"></div>
+      </div>
+    </div>
+  </div>
+</div>
 
 <footer class="bottom">
   <div class="footer-wrap">
@@ -277,12 +341,13 @@ async function loadPatients() {
       return;
     }
 
-    let rows = patients.map(p => `
-      <tr>
+    let rows = patients.map((p, idx) => `
+      <tr class="patient-row" onclick='openModal(${idx})' style="cursor:pointer;">
         <td class="name-cell">${escapeHtml(p.first_name)} ${escapeHtml(p.last_name)}</td>
         <td>${escapeHtml(p.date_of_birth || '')}</td>
         <td>${escapeHtml(p.sex || '')}</td>
         <td>${formatPhone(p.phone_number)}</td>
+        <td>${escapeHtml(p.address_line_1 || '')}${p.address_line_2 ? ', ' + escapeHtml(p.address_line_2) : ''}</td>
         <td>${escapeHtml(p.city || '')}, ${escapeHtml(p.state || '')} ${escapeHtml(p.zip_code || '')}</td>
         <td>${p.email ? escapeHtml(p.email) : '<span style="color:var(--muted)">&mdash;</span>'}</td>
         <td><span class="badge">${escapeHtml(p.preferred_language || 'English')}</span></td>
@@ -295,12 +360,14 @@ async function loadPatients() {
         <thead>
           <tr>
             <th>Name</th><th>DOB</th><th>Sex</th><th>Phone</th>
-            <th>Location</th><th>Email</th><th>Language</th><th>Patient ID</th>
+            <th>Address</th><th>City/State/Zip</th><th>Email</th><th>Language</th><th>Patient ID</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
       </table>
     `;
+
+    window.__patients = patients;
   } catch (err) {
     content.innerHTML = '<div class="empty">Failed to load patients. ' + err + '</div>';
   }
@@ -322,6 +389,68 @@ function formatPhone(p) {
   if (!p || p.length !== 10) return escapeHtml(p || '');
   return `(${p.slice(0,3)}) ${p.slice(3,6)}-${p.slice(6)}`;
 }
+
+function formatDate(iso) {
+  if (!iso) return '—';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString();
+  } catch (e) {
+    return iso;
+  }
+}
+
+function toggleDetail(idx) {
+  const row = document.getElementById('detail-' + idx);
+  if (!row) return;
+  row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
+}
+
+function openModal(idx) {
+  const p = window.__patients[idx];
+  if (!p) return;
+
+  document.getElementById('modal-name').textContent = `${p.first_name} ${p.last_name}`;
+  document.getElementById('modal-subtitle').textContent = `Patient ID: ${p.patient_id}`;
+
+  const fields = [
+    ['Date of Birth', p.date_of_birth],
+    ['Sex', p.sex],
+    ['Phone', formatPhone(p.phone_number)],
+    ['Email', p.email || '—'],
+    ['Address', (p.address_line_1 || '') + (p.address_line_2 ? ', ' + p.address_line_2 : '')],
+    ['City / State / Zip', `${p.city || ''}, ${p.state || ''} ${p.zip_code || ''}`],
+    ['Preferred Language', p.preferred_language || 'English'],
+    ['Insurance Provider', p.insurance_provider || '—'],
+    ['Insurance Member ID', p.insurance_member_id || '—'],
+    ['Emergency Contact', p.emergency_contact_name || '—'],
+    ['Emergency Phone', p.emergency_contact_phone ? formatPhone(p.emergency_contact_phone) : '—'],
+    ['Registered', formatDate(p.created_at)],
+  ];
+
+  document.getElementById('modal-grid').innerHTML = fields.map(([label, value]) => `
+    <div>
+      <span class="detail-label">${escapeHtml(label)}</span>
+      <span class="detail-value">${escapeHtml(String(value))}</span>
+    </div>
+  `).join('');
+
+  document.getElementById('modal-transcript').innerHTML = p.transcript
+    ? `<pre class="transcript-text">${escapeHtml(p.transcript)}</pre>`
+    : `<div class="no-transcript">No transcript available for this patient yet (either registered via the REST API directly, or the call webhook hasn't delivered one).</div>`;
+
+  document.getElementById('patient-modal').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal() {
+  document.getElementById('patient-modal').classList.remove('open');
+  document.body.style.overflow = '';
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeModal();
+});
 
 document.getElementById('filter-last-name').addEventListener('keypress', (e) => {
   if (e.key === 'Enter') loadPatients();
