@@ -224,3 +224,4 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
         db.rollback()
         logger.error(f"AGENT CALL - registration FAILED: {e}")
         return respond({"success": False, "message": "Registration failed due to a server error. Please try again."})
+# trigger redeploy
