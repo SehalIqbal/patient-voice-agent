@@ -217,12 +217,17 @@ DASHBOARD_HTML = """
     header.top, main, footer.bottom { padding-left: 1rem; padding-right: 1rem; }
     table { display: block; overflow-x: auto; white-space: nowrap; }
   }
+
+  /* Hide Vapi's own default floating call button — our custom "Start Voice
+     Call" button drives the same underlying instance via .start()/.stop(),
+     so their injected button would be redundant and confusing. */
+  .vapi-btn { display: none !important; }
 </style>
 </head>
 <body>
 
 <div class="challenge-banner">
-  Built for the <strong>CareCloud Voice AI Agent &mdash; Patient Registration</strong> take-home technical assessment
+  Voice AI Patient Registration System &mdash; Telephony (Vapi) + FastAPI + REST API + Live Dashboard
 </div>
 
 <header class="top">
@@ -464,7 +469,6 @@ const VAPI_ASSISTANT_ID = "cb1efc91-df15-4881-915c-32fea3dc1a2c";
 
 let vapiInstance = null;
 let callActive = false;
-let vapiScriptLoaded = false;
 
 function setStatus(state, text) {
   const dot = document.getElementById('status-dot');
@@ -473,8 +477,7 @@ function setStatus(state, text) {
   label.textContent = text;
 }
 
-function loadVapiScript(callback) {
-  if (vapiScriptLoaded) { callback(); return; }
+function initVapi() {
   var g = document.createElement('script');
   var s = document.getElementsByTagName('script')[0];
   g.src = 'https://cdn.jsdelivr.net/gh/VapiAI/html-script-tag@latest/dist/assets/index.js';
@@ -482,75 +485,77 @@ function loadVapiScript(callback) {
   g.async = true;
   s.parentNode.insertBefore(g, s);
   g.onload = function () {
-    vapiScriptLoaded = true;
-    callback();
+    try {
+      // Pre-create the instance on page load (not on click) so our custom
+      // button can call .start() directly — this avoids Vapi's own injected
+      // floating button ever needing a second click. Their default button
+      // is hidden via the .vapi-btn CSS rule below; we drive the whole UI.
+      vapiInstance = window.vapiSDK.run({
+        apiKey: VAPI_PUBLIC_KEY,
+        assistant: VAPI_ASSISTANT_ID,
+        config: { position: 'bottom-right' }
+      });
+
+      const btn = document.getElementById('call-btn');
+
+      vapiInstance.on('call-start', () => {
+        callActive = true;
+        btn.disabled = false;
+        btn.textContent = 'End Call';
+        btn.classList.add('active');
+        setStatus('active', 'Connected — speak now');
+      });
+
+      vapiInstance.on('call-end', () => {
+        callActive = false;
+        btn.disabled = false;
+        btn.textContent = 'Start Voice Call';
+        btn.classList.remove('active');
+        setStatus('', 'Not connected');
+      });
+
+      vapiInstance.on('error', (e) => {
+        console.error('Vapi error:', e);
+        callActive = false;
+        btn.disabled = false;
+        btn.textContent = 'Start Voice Call';
+        btn.classList.remove('active');
+        setStatus('', 'Connection failed — try again');
+      });
+    } catch (err) {
+      console.error(err);
+      setStatus('', 'Widget failed to load');
+    }
   };
   g.onerror = function () {
     setStatus('', 'Could not load call widget');
-    document.getElementById('call-btn').disabled = false;
   };
 }
 
 function toggleCall() {
-  if (!callActive) {
-    startCall();
-  } else {
-    endCall();
-  }
-}
-
-function startCall() {
   const btn = document.getElementById('call-btn');
-  btn.disabled = true;
-  setStatus('connecting', 'Connecting...');
-
-  loadVapiScript(function () {
+  if (!vapiInstance) {
+    setStatus('connecting', 'Still loading, try again in a moment...');
+    return;
+  }
+  if (!callActive) {
+    btn.disabled = true;
+    setStatus('connecting', 'Connecting...');
     try {
-      if (!vapiInstance) {
-        vapiInstance = window.vapiSDK.run({
-          apiKey: VAPI_PUBLIC_KEY,
-          assistant: VAPI_ASSISTANT_ID,
-          config: { position: 'bottom-right', hidden: true } // we drive our own button/UI
-        });
-
-        vapiInstance.on('call-start', () => {
-          callActive = true;
-          btn.disabled = false;
-          btn.textContent = 'End Call';
-          btn.classList.add('active');
-          setStatus('active', 'Connected — speak now');
-        });
-
-        vapiInstance.on('call-end', () => {
-          callActive = false;
-          btn.disabled = false;
-          btn.textContent = 'Start Voice Call';
-          btn.classList.remove('active');
-          setStatus('', 'Not connected');
-        });
-
-        vapiInstance.on('error', (e) => {
-          console.error('Vapi error:', e);
-          callActive = false;
-          btn.disabled = false;
-          btn.textContent = 'Start Voice Call';
-          btn.classList.remove('active');
-          setStatus('', 'Connection failed — try again');
-        });
-      } else {
-        vapiInstance.start(VAPI_ASSISTANT_ID);
-      }
+      vapiInstance.start(VAPI_ASSISTANT_ID);
     } catch (err) {
       console.error(err);
       btn.disabled = false;
       setStatus('', 'Could not start call');
     }
-  });
+  } else {
+    vapiInstance.stop();
+  }
 }
 
-function endCall() {
-  if (vapiInstance) vapiInstance.stop();
-}
+// Initialize the widget as soon as the page loads, so the first click is
+// instant instead of waiting on a script load.
+initVapi();
 </script>
 </body>
 </html>

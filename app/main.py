@@ -13,7 +13,7 @@ Endpoints (per assessment spec):
 All responses use the envelope: { "data": ..., "error": null }
 """
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
 from typing import Optional
 
 from fastapi import FastAPI, Depends, HTTPException, Query, Request
@@ -42,9 +42,9 @@ def _ensure_transcript_column():
     """
     Lightweight migration: Base.metadata.create_all only creates missing
     TABLES, not missing COLUMNS on tables that already exist. Since the
-    'transcript' column was added after the 'patients' table already existed
-    in production, we check for it and ALTER TABLE if it's missing. Safe to
-    run on every startup — it's a no-op once the column exists.
+    'transcript' and 'vapi_call_id' columns were added after the 'patients'
+    table already existed in production, we check for them and ALTER TABLE
+    if missing. Safe to run on every startup — a no-op once columns exist.
     """
     with engine.connect() as conn:
         cols = conn.execute(text("PRAGMA table_info(patients)")).fetchall()
@@ -53,6 +53,10 @@ def _ensure_transcript_column():
             conn.execute(text("ALTER TABLE patients ADD COLUMN transcript TEXT"))
             conn.commit()
             logger.info("MIGRATION - added 'transcript' column to patients table")
+        if "vapi_call_id" not in col_names:
+            conn.execute(text("ALTER TABLE patients ADD COLUMN vapi_call_id TEXT"))
+            conn.commit()
+            logger.info("MIGRATION - added 'vapi_call_id' column to patients table")
 
 
 _ensure_transcript_column()
@@ -217,6 +221,12 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
         tool_call_id = tool_call.get("id")
         arguments = tool_call.get("function", {}).get("arguments", {})
 
+    # Capture Vapi's call ID (works for both phone AND web-widget calls,
+    # unlike phone number matching which only applies to real phone calls).
+    # This is what lets the transcript webhook find this patient later.
+    call_obj = (raw.get("message") or {}).get("call") or {}
+    vapi_call_id = call_obj.get("id")
+
     def respond(result_obj):
         if tool_call_id:
             return {"results": [{"toolCallId": tool_call_id, "result": result_obj}]}
@@ -236,6 +246,9 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
 
     if existing:
         logger.info(f"AGENT CALL - existing patient found for {digits}: {existing.patient_id}")
+        if vapi_call_id:
+            existing.vapi_call_id = vapi_call_id
+            db.commit()
         return respond({
             "existing_patient": True,
             "patient_id": existing.patient_id,
@@ -245,7 +258,7 @@ async def agent_register(request: Request, db: Session = Depends(get_db)):
         })
 
     try:
-        p = models.Patient(**payload.model_dump())
+        p = models.Patient(**payload.model_dump(), vapi_call_id=vapi_call_id)
         db.add(p)
         db.commit()
         db.refresh(p)
@@ -282,8 +295,10 @@ async def vapi_webhook(request: Request, db: Session = Depends(get_db)):
         # Ignore all other event types (status updates, transcript-partial, etc.)
         return {"received": True}
 
-    # Phone number can appear in a few different places depending on Vapi's
-    # payload version — check each defensively.
+    call_id = (message.get("call") or {}).get("id")
+
+    # Phone number as a secondary signal — real phone calls have this, web
+    # calls generally don't.
     customer = (
         message.get("customer")
         or (message.get("call") or {}).get("customer")
@@ -304,22 +319,55 @@ async def vapi_webhook(request: Request, db: Session = Depends(get_db)):
                 lines.append(f"{role.capitalize()}: {content}")
         transcript_text = "\n".join(lines) if lines else None
 
-    if not digits or not transcript_text:
-        logger.info("WEBHOOK - end-of-call-report missing phone or transcript, skipping")
+    if not transcript_text:
+        logger.info("WEBHOOK - end-of-call-report missing transcript, skipping")
         return {"received": True}
 
-    patient = (
-        db.query(models.Patient)
-        .filter(models.Patient.phone_number == digits, models.Patient.deleted_at.is_(None))
-        .order_by(models.Patient.created_at.desc())
-        .first()
-    )
+    patient = None
+
+    # 1. Best match: Vapi's call ID, captured during registration. Works for
+    #    BOTH phone calls and web-widget calls, since every call has an ID
+    #    regardless of whether it has a phone number attached.
+    if call_id:
+        patient = (
+            db.query(models.Patient)
+            .filter(models.Patient.vapi_call_id == call_id, models.Patient.deleted_at.is_(None))
+            .first()
+        )
+
+    # 2. Fallback: phone number match (older records created before call-ID
+    #    tracking was added, or if the call ID somehow wasn't captured).
+    if not patient and digits:
+        patient = (
+            db.query(models.Patient)
+            .filter(models.Patient.phone_number == digits, models.Patient.deleted_at.is_(None))
+            .order_by(models.Patient.created_at.desc())
+            .first()
+        )
+
+    # 3. Last-resort fallback: most recently created, transcript-less patient
+    #    within the last 10 minutes. Only relevant for very old records with
+    #    neither a call ID nor a usable phone match.
+    if not patient:
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        patient = (
+            db.query(models.Patient)
+            .filter(
+                models.Patient.transcript.is_(None),
+                models.Patient.deleted_at.is_(None),
+                models.Patient.created_at >= recent_cutoff,
+            )
+            .order_by(models.Patient.created_at.desc())
+            .first()
+        )
+        if patient:
+            logger.info("WEBHOOK - matched via recent-registration fallback")
 
     if patient:
         patient.transcript = transcript_text
         db.commit()
         logger.info(f"WEBHOOK - transcript saved for patient {patient.patient_id}")
     else:
-        logger.info(f"WEBHOOK - no matching patient found for phone ending {digits[-4:]}")
+        logger.info(f"WEBHOOK - no matching patient found (call_id: '{call_id}', phone digits: '{digits}')")
 
     return {"received": True}

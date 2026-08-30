@@ -40,6 +40,7 @@ class Patient(Base):
     emergency_contact_name = Column(String, nullable=True)
     emergency_contact_phone = Column(String(10), nullable=True)
     transcript = Column(String, nullable=True)  # full call transcript, linked post-call by phone
+    vapi_call_id = Column(String, nullable=True)  # Vapi's call ID, used to match transcript for both phone and web calls
 
     # Auto
     created_at = Column(DateTime, default=utcnow, nullable=False)
